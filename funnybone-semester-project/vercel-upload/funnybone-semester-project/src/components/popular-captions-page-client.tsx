@@ -78,6 +78,7 @@ interface PopularCaptionsPageClientProps {
   initialCaptions?: PopularCaption[];
   initialUserVotes?: Record<string, 1 | -1 | null>;
   initialIsAuthenticated?: boolean;
+  initialLoadFailed?: boolean;
 }
 
 const filterOptions: Array<{ key: PopularCaptionsFilter; label: string }> = [
@@ -96,6 +97,7 @@ export default function PopularCaptionsPageClient({
   initialCaptions = [],
   initialUserVotes = {},
   initialIsAuthenticated = false,
+  initialLoadFailed = false,
 }: PopularCaptionsPageClientProps) {
   const [popularCaptions, setPopularCaptions] = useState<PopularCaption[]>(initialCaptions);
   const [userVotes, setUserVotes] = useState<Record<string, 1 | -1 | null>>(initialUserVotes);
@@ -110,6 +112,7 @@ export default function PopularCaptionsPageClient({
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(initialIsAuthenticated);
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
   const [savedCaptions, setSavedCaptions] = useState<string[]>([]);
+  const [loadFailed, setLoadFailed] = useState(initialLoadFailed);
   const isFirstLoad = useRef(true);
 
   const [filter, setFilter] = useState<PopularCaptionsFilter>(initialFilter);
@@ -133,6 +136,7 @@ export default function PopularCaptionsPageClient({
         const auth = await checkAuthStatusAction();
         setIsAuthenticated(auth.isAuthenticated && !auth.isAnonymous);
         setPopularCaptions(captions);
+        setLoadFailed(false);
 
         // Fetch user votes if authenticated
         if (auth.isAuthenticated && !auth.isAnonymous && captions.length > 0) {
@@ -149,6 +153,7 @@ export default function PopularCaptionsPageClient({
         }
       } catch (error) {
         console.error("Error fetching data:", error);
+        setLoadFailed(true);
         toast({
           title: "Error",
           description: "Failed to load captions",
@@ -506,7 +511,12 @@ export default function PopularCaptionsPageClient({
           </div>
         </div>
       {visibleCaptions.length === 0 ? (
-        <p className="text-center text-gray-400 mt-12 text-lg">No captions found.</p>
+        <div className="mt-12 space-y-2 text-center text-gray-400">
+          <p className="text-lg">
+            {loadFailed ? "Captions are temporarily unavailable." : "No captions found."}
+          </p>
+          {loadFailed ? <p className="text-sm">Please try again shortly.</p> : null}
+        </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
           {visibleCaptions.map((caption, index) => {

@@ -2,6 +2,7 @@ import { fetchPopularCaptionsAction } from "@/app/actions/captions/fetch-popular
 import { fetchUserCaptionVotesAction } from "@/app/actions/captions";
 import { checkAuthStatusAction } from "@/app/actions/auth/check-auth-status";
 import PopularCaptionsPageClient from "@/components/popular-captions-page-client";
+import { unstable_rethrow } from "next/navigation";
 
 type PopularCaptionsFilter = "all" | "year" | "past30" | "week";
 
@@ -29,10 +30,17 @@ export default async function PopularCaptionsPage({
   pastYearHref,
   allTimeHref,
 }: PopularCaptionsPageProps) {
-  const captions = (await fetchPopularCaptionsAction(
-    100,
-    initialFilter
-  )) as PopularCaption[];
+  let captions: PopularCaption[] = [];
+  let initialLoadFailed = false;
+
+  try {
+    captions = (await fetchPopularCaptionsAction(100, initialFilter)) as PopularCaption[];
+  } catch (error) {
+    unstable_rethrow(error);
+    console.error("Popular captions were unavailable during the initial render:", error);
+    initialLoadFailed = true;
+  }
+
   const auth = await checkAuthStatusAction();
   const isAuthenticated = auth.isAuthenticated && !auth.isAnonymous;
 
@@ -52,6 +60,7 @@ export default async function PopularCaptionsPage({
       initialCaptions={captions}
       initialUserVotes={initialUserVotes}
       initialIsAuthenticated={isAuthenticated}
+      initialLoadFailed={initialLoadFailed}
     />
   );
 }
