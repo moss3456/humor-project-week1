@@ -12,7 +12,7 @@ import {
 import { checkAuthStatusAction } from '@/app/actions/auth/check-auth-status'
 import { useToast } from '@/hooks/use-toast'
 import { IconChevronDown } from '@tabler/icons-react'
-import { Bookmark, Folder, FolderPlus, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Bookmark, Folder, FolderPlus, Inbox, Pencil, Plus, Trash2 } from 'lucide-react'
 import ShareModal from '@/components/share-modal'
 import { FavoritesGridSkeleton } from '@/components/ui/image-grid-skeleton'
 import { CaptionModal } from '@/components/ui/caption-modal'
@@ -30,9 +30,11 @@ import { buildCaptionShareUrl } from '@/utils/site-url'
 import { BrandImage } from '@/components/brand-image'
 import { Input } from '@/components/ui/input'
 import { CaptionCollectionPicker } from '@/components/favorites/caption-collection-picker'
+import { getUnorganizedCaptionIds } from '@/lib/caption-collections'
 import type { CaptionCollection } from '@/types/caption-collection'
 
 const THUMBNAIL_SIZES = [320, 480, 640, 750, 828, 1080, 1200, 1920, 2048, 3840] as const
+const UNORGANIZED_FILTER_ID = 'unorganized'
 
 type SavedCaption = {
   id: string
@@ -91,8 +93,18 @@ export default function SavedCaptionsPage() {
   const selectedCollection = collections.find(
     (collection) => collection.id === selectedCollectionId
   )
+  const isUnorganizedSelected = selectedCollectionId === UNORGANIZED_FILTER_ID
+  const unorganizedCaptionIds = new Set(
+    getUnorganizedCaptionIds(
+      savedCaptions.map((caption) => caption.id),
+      collections.map((collection) => collection.captionIds)
+    )
+  )
   const collectionCaptionIds = new Set(selectedCollection?.captionIds ?? [])
   const filteredCaptions = savedCaptions.filter((caption) => {
+    if (isUnorganizedSelected && !unorganizedCaptionIds.has(caption.id)) {
+      return false
+    }
     if (selectedCollection && !collectionCaptionIds.has(caption.id)) {
       return false
     }
@@ -479,6 +491,24 @@ export default function SavedCaptionsPage() {
                 </span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => selectCollection(UNORGANIZED_FILTER_ID)}
+                className={`flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-sm
+                  transition-colors ${
+                    isUnorganizedSelected
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-primary/15 bg-background hover:border-primary/35'
+                  }`}
+                aria-pressed={isUnorganizedSelected}
+              >
+                <Inbox className="h-4 w-4" />
+                Unorganized
+                <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-xs dark:bg-white/10">
+                  {unorganizedCaptionIds.size}
+                </span>
+              </button>
+
               {collections.map((collection) => {
                 const isSelected = selectedCollectionId === collection.id
                 return (
@@ -686,13 +716,22 @@ export default function SavedCaptionsPage() {
         </>
       ) : (
         <div className="text-center space-y-4">
-          {selectedCollection ? (
+          {isUnorganizedSelected ? (
+            <Inbox className="w-16 h-16 text-muted-foreground mx-auto" />
+          ) : selectedCollection ? (
             <Folder className="w-16 h-16 text-muted-foreground mx-auto" />
           ) : (
             <Bookmark className="w-16 h-16 text-muted-foreground mx-auto" />
           )}
           {normalizedSearchTerm ? (
             <p className="text-xl text-muted-foreground">No captions match your search.</p>
+          ) : isUnorganizedSelected && savedCaptions.length > 0 ? (
+            <>
+              <p className="text-xl text-muted-foreground">Everything is organized.</p>
+              <p className="text-sm text-muted-foreground">
+                Every favorite caption is in at least one collection.
+              </p>
+            </>
           ) : selectedCollection ? (
             <>
               <p className="text-xl text-muted-foreground">{selectedCollection.name} is empty.</p>

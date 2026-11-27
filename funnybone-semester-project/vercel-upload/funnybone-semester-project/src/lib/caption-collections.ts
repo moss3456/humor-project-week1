@@ -1,5 +1,14 @@
 export const COLLECTION_NAME_MAX_LENGTH = 60
 
+export function getUnorganizedCaptionIds(
+  savedCaptionIds: readonly string[],
+  collectionCaptionIdGroups: readonly (readonly string[])[]
+) {
+  const organizedCaptionIds = new Set(collectionCaptionIdGroups.flat())
+
+  return savedCaptionIds.filter((captionId) => !organizedCaptionIds.has(captionId))
+}
+
 export function normalizeCollectionName(value: string) {
   return value.trim().replace(/\s+/g, ' ')
 }
