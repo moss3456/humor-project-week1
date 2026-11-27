@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { deleteSaveAction, fetchSavedCaptionsAction } from '@/app/actions/captions'
 import {
+  addCaptionsToCollectionAction,
   createCaptionCollectionAction,
   deleteCaptionCollectionAction,
   fetchCaptionCollectionsAction,
@@ -12,12 +13,13 @@ import {
 import { checkAuthStatusAction } from '@/app/actions/auth/check-auth-status'
 import { useToast } from '@/hooks/use-toast'
 import { IconChevronDown } from '@tabler/icons-react'
-import { Bookmark, Folder, FolderPlus, Inbox, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Bookmark, Folder, FolderPlus, Inbox, ListChecks, Pencil, Plus, Trash2 } from 'lucide-react'
 import ShareModal from '@/components/share-modal'
 import { FavoritesGridSkeleton } from '@/components/ui/image-grid-skeleton'
 import { CaptionModal } from '@/components/ui/caption-modal'
 import { BookmarkButton } from '@/components/ui/bookmark-button'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -29,8 +31,15 @@ import {
 import { buildCaptionShareUrl } from '@/utils/site-url'
 import { BrandImage } from '@/components/brand-image'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { CaptionCollectionPicker } from '@/components/favorites/caption-collection-picker'
-import { getUnorganizedCaptionIds } from '@/lib/caption-collections'
+import { COLLECTION_BATCH_MAX_SIZE, getUnorganizedCaptionIds } from '@/lib/caption-collections'
 import type { CaptionCollection } from '@/types/caption-collection'
 
 const THUMBNAIL_SIZES = [320, 480, 640, 750, 828, 1080, 1200, 1920, 2048, 3840] as const
@@ -80,6 +89,12 @@ export default function SavedCaptionsPage() {
   const [deletingCollection, setDeletingCollection] = useState<CaptionCollection | null>(null)
   const [isSavingCollection, setIsSavingCollection] = useState(false)
   const [busyCaptionId, setBusyCaptionId] = useState<string | null>(null)
+  const [isBatchSelectionMode, setIsBatchSelectionMode] = useState(false)
+  const [selectedBatchCaptionIds, setSelectedBatchCaptionIds] = useState<Set<string>>(
+    () => new Set()
+  )
+  const [batchTargetCollectionId, setBatchTargetCollectionId] = useState('')
+  const [isBatchOrganizing, setIsBatchOrganizing] = useState(false)
   const { toast } = useToast()
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -252,9 +267,15 @@ export default function SavedCaptionsPage() {
     setSearchTerm(value)
     setVisibleCount(itemsPerPage)
     setSelectedIndex(null)
+    setSelectedBatchCaptionIds(new Set())
   }
 
   const selectCollection = (collectionId: string) => {
+    if (collectionId !== UNORGANIZED_FILTER_ID) {
+      setIsBatchSelectionMode(false)
+      setSelectedBatchCaptionIds(new Set())
+      setBatchTargetCollectionId('')
+    }
     setSelectedCollectionId(collectionId)
     setVisibleCount(itemsPerPage)
     setSelectedIndex(null)
@@ -296,6 +317,9 @@ export default function SavedCaptionsPage() {
         }
 
         setCollections((prev) => [...prev, created])
+        if (isBatchSelectionMode && !collectionSeedCaptionId) {
+          setBatchTargetCollectionId(created.id)
+        }
         if (captionWasAdded) {
           setSelectedCollectionId(created.id)
         }
@@ -341,6 +365,9 @@ export default function SavedCaptionsPage() {
       if (selectedCollectionId === deletingCollection.id) {
         setSelectedCollectionId('all')
       }
+      if (batchTargetCollectionId === deletingCollection.id) {
+        setBatchTargetCollectionId('')
+      }
       toast({
         title: 'Collection deleted',
         description: 'Your captions are still saved in All favorites.',
@@ -385,6 +412,78 @@ export default function SavedCaptionsPage() {
       })
     } finally {
       setBusyCaptionId(null)
+    }
+  }
+
+  const toggleBatchCaption = (captionId: string) => {
+    if (
+      !selectedBatchCaptionIds.has(captionId) &&
+      selectedBatchCaptionIds.size >= COLLECTION_BATCH_MAX_SIZE
+    ) {
+      toast({
+        title: 'Selection limit reached',
+        description: `You can organize up to ${COLLECTION_BATCH_MAX_SIZE} captions at a time.`,
+      })
+      return
+    }
+
+    setSelectedBatchCaptionIds((previous) => {
+      const next = new Set(previous)
+      if (next.has(captionId)) {
+        next.delete(captionId)
+      } else {
+        next.add(captionId)
+      }
+      return next
+    })
+  }
+
+  const selectVisibleBatchCaptions = () => {
+    setSelectedBatchCaptionIds((previous) => {
+      const captionIds = [...previous, ...visibleCaptions.map((caption) => caption.id)].slice(
+        0,
+        COLLECTION_BATCH_MAX_SIZE
+      )
+      return new Set(captionIds)
+    })
+  }
+
+  const cancelBatchSelection = () => {
+    setIsBatchSelectionMode(false)
+    setSelectedBatchCaptionIds(new Set())
+    setBatchTargetCollectionId('')
+  }
+
+  const organizeSelectedCaptions = async () => {
+    const captionIds = Array.from(selectedBatchCaptionIds)
+    if (!batchTargetCollectionId || captionIds.length === 0) return
+
+    setIsBatchOrganizing(true)
+    try {
+      const result = await addCaptionsToCollectionAction(batchTargetCollectionId, captionIds)
+      setCollections((previous) =>
+        previous.map((collection) =>
+          collection.id === result.collectionId
+            ? {
+                ...collection,
+                captionIds: Array.from(new Set([...collection.captionIds, ...result.captionIds])),
+              }
+            : collection
+        )
+      )
+      const target = collections.find((collection) => collection.id === result.collectionId)
+      toast({
+        title: `${result.addedCount} captions organized`,
+        description: target ? `Added to ${target.name}.` : 'Added to collection.',
+      })
+      cancelBatchSelection()
+    } catch (error) {
+      toast({
+        title: 'Captions not organized',
+        description: error instanceof Error ? error.message : 'Please try again.',
+      })
+    } finally {
+      setIsBatchOrganizing(false)
     }
   }
 
@@ -568,6 +667,127 @@ export default function SavedCaptionsPage() {
                 Use Organize on any caption to create a collection and add it in one step.
               </div>
             ) : null}
+
+            {isUnorganizedSelected && unorganizedCaptionIds.size > 0 ? (
+              isBatchSelectionMode ? (
+                <div
+                  className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-3"
+                  aria-label="Batch organize captions"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-medium" aria-live="polite">
+                      {selectedBatchCaptionIds.size} selected (up to {COLLECTION_BATCH_MAX_SIZE})
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={selectVisibleBatchCaptions}
+                        disabled={isBatchOrganizing}
+                      >
+                        Select visible
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setSelectedBatchCaptionIds(new Set())}
+                        disabled={isBatchOrganizing || selectedBatchCaptionIds.size === 0}
+                      >
+                        Clear
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={cancelBatchSelection}
+                        disabled={isBatchOrganizing}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    {collections.length > 0 ? (
+                      <Select
+                        value={batchTargetCollectionId}
+                        onValueChange={setBatchTargetCollectionId}
+                        disabled={isBatchOrganizing}
+                      >
+                        <SelectTrigger
+                          className="sm:max-w-xs"
+                          aria-label="Collection for selected captions"
+                        >
+                          <SelectValue placeholder="Choose a collection" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {collections.map((collection) => (
+                            <SelectItem key={collection.id} value={collection.id}>
+                              {collection.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">
+                        Create a collection before organizing the selected captions.
+                      </p>
+                    )}
+                    {collections.length === 0 ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => openCreateCollectionDialog()}
+                        disabled={isBatchOrganizing}
+                      >
+                        <Plus className="mr-2 h-4 w-4" />
+                        New collection
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      className="sm:ml-auto"
+                      onClick={organizeSelectedCaptions}
+                      disabled={
+                        isBatchOrganizing ||
+                        selectedBatchCaptionIds.size === 0 ||
+                        !batchTargetCollectionId
+                      }
+                    >
+                      <ListChecks className="mr-2 h-4 w-4" />
+                      {isBatchOrganizing
+                        ? 'Organizing...'
+                        : `Add ${selectedBatchCaptionIds.size} to collection`}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="flex flex-col gap-3 rounded-xl border border-dashed
+                             border-primary/20 px-3 py-3 sm:flex-row sm:items-center
+                             sm:justify-between"
+                >
+                  <div>
+                    <p className="text-sm font-medium">Organize several captions at once</p>
+                    <p className="text-sm text-muted-foreground">
+                      Select unorganized captions, then add them to one collection.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={() => setIsBatchSelectionMode(true)}
+                  >
+                    <ListChecks className="mr-2 h-4 w-4" />
+                    Select captions
+                  </Button>
+                </div>
+              )
+            ) : null}
           </div>
         </section>
       ) : null}
@@ -599,17 +819,28 @@ export default function SavedCaptionsPage() {
                 }
 
                 const shareUrl = buildCaptionShareUrl(caption.id)
+                const isBatchSelected = selectedBatchCaptionIds.has(caption.id)
 
                 return (
                   <div
                     key={caption.id}
                     className="relative cursor-pointer group w-full h-full flex"
-                    onClick={() => handleImageClick(index)}
+                    onClick={() =>
+                      isBatchSelectionMode
+                        ? toggleBatchCaption(caption.id)
+                        : handleImageClick(index)
+                    }
                   >
                     <div
-                      className="relative bg-[#1a1a1a] rounded-lg overflow-hidden shadow-lg
+                      className={`relative bg-[#1a1a1a] rounded-lg overflow-hidden shadow-lg
                                   hover:shadow-xl transition-all duration-300 flex flex-col
-                                  w-full sm:max-w-[350px] sm:mx-auto h-full"
+                                  w-full sm:max-w-[350px] sm:mx-auto h-full ${
+                                    isBatchSelected
+                                      ? 'ring-2 ring-primary ring-offset-2 ring-offset-background'
+                                      : isBatchSelectionMode
+                                        ? 'ring-1 ring-white/20 hover:ring-primary/60'
+                                        : ''
+                                  }`}
                     >
                       {/* Top Section - Branding */}
                       <div className="p-3 flex justify-between items-center flex-shrink-0">
@@ -618,6 +849,16 @@ export default function SavedCaptionsPage() {
                           <BrandImage variant="mark" alt="Crackd" className="w-6 h-6" />
                           <span className="text-primary text-sm font-bold">Crackd</span>
                         </div>
+                        {isBatchSelectionMode ? (
+                          <div onClick={(event) => event.stopPropagation()}>
+                            <Checkbox
+                              checked={isBatchSelected}
+                              onCheckedChange={() => toggleBatchCaption(caption.id)}
+                              aria-label={`${isBatchSelected ? 'Deselect' : 'Select'} caption`}
+                              className="h-6 w-6 border-white/60 bg-black/40"
+                            />
+                          </div>
+                        ) : null}
                       </div>
 
                       {/* Caption Text - Below header */}
@@ -646,39 +887,48 @@ export default function SavedCaptionsPage() {
                       </div>
 
                       {/* Bottom Action Bar */}
-                      <div className="p-3 bg-[#1a1a1a] border-t border-white/10 flex-shrink-0">
-                        <div className="flex items-center justify-between">
-                          <div
-                            className="p-2 hover:bg-white/10 rounded transition-colors
-                                        flex items-center justify-center"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <BookmarkButton
-                              bookmarked={true}
-                              onClick={() => {
-                                handleSlideSave(caption.id)
-                              }}
-                              size={20}
-                            />
-                          </div>
-                          <div onClick={(event) => event.stopPropagation()}>
-                            <CaptionCollectionPicker
-                              captionId={caption.id}
-                              collections={collections}
-                              busy={busyCaptionId === caption.id}
-                              onToggle={toggleCollectionMembership}
-                              onCreate={openCreateCollectionDialog}
-                            />
-                          </div>
-                          <div
-                            className="p-2 hover:bg-white/10 rounded transition-colors
-                                        flex items-center justify-center"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <ShareModal shareUrl={shareUrl} />
+                      {isBatchSelectionMode ? (
+                        <div
+                          className="border-t border-white/10 bg-[#1a1a1a] p-3 text-center
+                                     text-sm font-medium text-white"
+                        >
+                          {isBatchSelected ? 'Selected' : 'Click to select'}
+                        </div>
+                      ) : (
+                        <div className="p-3 bg-[#1a1a1a] border-t border-white/10 flex-shrink-0">
+                          <div className="flex items-center justify-between">
+                            <div
+                              className="p-2 hover:bg-white/10 rounded transition-colors
+                                          flex items-center justify-center"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <BookmarkButton
+                                bookmarked={true}
+                                onClick={() => {
+                                  handleSlideSave(caption.id)
+                                }}
+                                size={20}
+                              />
+                            </div>
+                            <div onClick={(event) => event.stopPropagation()}>
+                              <CaptionCollectionPicker
+                                captionId={caption.id}
+                                collections={collections}
+                                busy={busyCaptionId === caption.id}
+                                onToggle={toggleCollectionMembership}
+                                onCreate={openCreateCollectionDialog}
+                              />
+                            </div>
+                            <div
+                              className="p-2 hover:bg-white/10 rounded transition-colors
+                                          flex items-center justify-center"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <ShareModal shareUrl={shareUrl} />
+                            </div>
                           </div>
                         </div>
-                      </div>
+                      )}
                     </div>
                   </div>
                 )

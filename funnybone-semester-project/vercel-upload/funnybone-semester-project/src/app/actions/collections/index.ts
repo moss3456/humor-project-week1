@@ -1,6 +1,9 @@
 'use server'
 
-import { validateCollectionName } from '@/lib/caption-collections'
+import {
+  validateCollectionBatchCaptionIds,
+  validateCollectionName,
+} from '@/lib/caption-collections'
 import type { CaptionCollection } from '@/types/caption-collection'
 import { createClient } from '@/utils/supabase/server'
 
@@ -239,7 +242,10 @@ export async function setCaptionCollectionMembershipAction(
       profile_id: user.id,
       created_by_user_id: user.id,
     },
-    { onConflict: 'collection_id,caption_id' }
+    {
+      onConflict: 'collection_id,caption_id',
+      ignoreDuplicates: true,
+    }
   )
 
   if (error) {
@@ -247,4 +253,72 @@ export async function setCaptionCollectionMembershipAction(
   }
 
   return { collectionId, captionId, included: true }
+}
+
+export async function addCaptionsToCollectionAction(
+  collectionId: string,
+  requestedCaptionIds: string[]
+) {
+  requireUuid(collectionId, 'collection')
+  const { captionIds, error: validationError } =
+    validateCollectionBatchCaptionIds(requestedCaptionIds)
+
+  if (validationError) {
+    throw new Error(validationError)
+  }
+  captionIds.forEach((captionId) => requireUuid(captionId, 'caption'))
+
+  const { supabase, user } = await authenticatedClient()
+  const { data: collection, error: collectionError } = await supabase
+    .from('caption_collections')
+    .select('id')
+    .eq('id', collectionId)
+    .eq('profile_id', user.id)
+    .maybeSingle()
+
+  if (collectionError) {
+    throw friendlyCollectionError(collectionError)
+  }
+  if (!collection) {
+    throw new Error('Collection not found.')
+  }
+
+  const { data: captionSaves, error: savesError } = await supabase
+    .from('caption_saves')
+    .select('id, caption_id')
+    .eq('profile_id', user.id)
+    .in('caption_id', captionIds)
+
+  if (savesError) {
+    throw friendlyCollectionError(savesError)
+  }
+
+  const saveIdByCaptionId = new Map(
+    (captionSaves ?? []).map((captionSave) => [captionSave.caption_id, captionSave.id])
+  )
+  const missingCaption = captionIds.some((captionId) => !saveIdByCaptionId.has(captionId))
+
+  if (missingCaption) {
+    throw new Error('One or more selected captions are no longer saved. Refresh and try again.')
+  }
+
+  const { error } = await supabase.from('caption_collection_items').upsert(
+    captionIds.map((captionId) => ({
+      collection_id: collectionId,
+      caption_save_id: saveIdByCaptionId.get(captionId)!,
+      caption_id: captionId,
+      profile_id: user.id,
+      created_by_user_id: user.id,
+    })),
+    {
+      onConflict: 'collection_id,caption_id',
+      ignoreDuplicates: true,
+    }
+  )
+
+  if (error) {
+    throw friendlyCollectionError(error)
+  }
+
+  return { collectionId, captionIds, addedCount: captionIds.length }
 }

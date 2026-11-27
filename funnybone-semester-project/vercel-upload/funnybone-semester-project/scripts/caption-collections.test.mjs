@@ -2,11 +2,33 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  COLLECTION_BATCH_MAX_SIZE,
   COLLECTION_NAME_MAX_LENGTH,
   getUnorganizedCaptionIds,
   normalizeCollectionName,
+  validateCollectionBatchCaptionIds,
   validateCollectionName,
 } from '../src/lib/caption-collections.ts'
+
+test('removes duplicate caption IDs from a collection batch', () => {
+  assert.deepEqual(validateCollectionBatchCaptionIds(['caption-1', 'caption-1', 'caption-2']), {
+    captionIds: ['caption-1', 'caption-2'],
+    error: null,
+  })
+})
+
+test('requires at least one caption in a collection batch', () => {
+  assert.equal(validateCollectionBatchCaptionIds([]).error, 'Select at least one caption.')
+})
+
+test('limits the number of captions in a collection batch', () => {
+  const captionIds = Array.from(
+    { length: COLLECTION_BATCH_MAX_SIZE + 1 },
+    (_, index) => `caption-${index}`
+  )
+
+  assert.match(validateCollectionBatchCaptionIds(captionIds).error ?? '', /or fewer/)
+})
 
 test('finds favorites that are not in any collection', () => {
   assert.deepEqual(
