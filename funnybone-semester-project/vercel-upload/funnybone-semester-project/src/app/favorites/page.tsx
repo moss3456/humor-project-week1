@@ -7,13 +7,27 @@ import {
   createCaptionCollectionAction,
   deleteCaptionCollectionAction,
   fetchCaptionCollectionsAction,
+  removeCaptionsFromCollectionAction,
   renameCaptionCollectionAction,
   setCaptionCollectionMembershipAction,
 } from '@/app/actions/collections'
 import { checkAuthStatusAction } from '@/app/actions/auth/check-auth-status'
 import { useToast } from '@/hooks/use-toast'
 import { IconChevronDown } from '@tabler/icons-react'
-import { Bookmark, Folder, FolderPlus, Inbox, ListChecks, Pencil, Plus, Trash2 } from 'lucide-react'
+import {
+  Bookmark,
+  CheckCircle2,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  Inbox,
+  ListChecks,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react'
 import ShareModal from '@/components/share-modal'
 import { FavoritesGridSkeleton } from '@/components/ui/image-grid-skeleton'
 import { CaptionModal } from '@/components/ui/caption-modal'
@@ -53,6 +67,13 @@ type SavedCaption = {
   image_description?: string | null
   image_additional_context?: string | null
   image_celebrity_recognition?: string | null
+}
+
+type BatchOrganizeNotice = {
+  collectionId: string
+  collectionName: string
+  captionIds: string[]
+  status: 'organized' | 'undone'
 }
 
 const parseImageUrl = (url: string) => {
@@ -95,6 +116,8 @@ export default function SavedCaptionsPage() {
   )
   const [batchTargetCollectionId, setBatchTargetCollectionId] = useState('')
   const [isBatchOrganizing, setIsBatchOrganizing] = useState(false)
+  const [batchOrganizeNotice, setBatchOrganizeNotice] = useState<BatchOrganizeNotice | null>(null)
+  const [isUndoingBatchOrganize, setIsUndoingBatchOrganize] = useState(false)
   const { toast } = useToast()
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -116,6 +139,10 @@ export default function SavedCaptionsPage() {
     )
   )
   const collectionCaptionIds = new Set(selectedCollection?.captionIds ?? [])
+  const batchNoticeCaptionCount = batchOrganizeNotice?.captionIds.length ?? 0
+  const batchNoticeCaptionLabel = `${batchNoticeCaptionCount} ${
+    batchNoticeCaptionCount === 1 ? 'caption' : 'captions'
+  }`
   const filteredCaptions = savedCaptions.filter((caption) => {
     if (isUnorganizedSelected && !unorganizedCaptionIds.has(caption.id)) {
       return false
@@ -337,6 +364,11 @@ export default function SavedCaptionsPage() {
         setCollections((prev) =>
           prev.map((collection) => (collection.id === updated.id ? updated : collection))
         )
+        setBatchOrganizeNotice((previous) =>
+          previous?.collectionId === updated.id
+            ? { ...previous, collectionName: updated.name }
+            : previous
+        )
         toast({
           title: 'Collection renamed',
           description: `The collection is now called ${updated.name}.`,
@@ -367,6 +399,9 @@ export default function SavedCaptionsPage() {
       }
       if (batchTargetCollectionId === deletingCollection.id) {
         setBatchTargetCollectionId('')
+      }
+      if (batchOrganizeNotice?.collectionId === deletingCollection.id) {
+        setBatchOrganizeNotice(null)
       }
       toast({
         title: 'Collection deleted',
@@ -471,10 +506,11 @@ export default function SavedCaptionsPage() {
             : collection
         )
       )
-      const target = collections.find((collection) => collection.id === result.collectionId)
-      toast({
-        title: `${result.addedCount} captions organized`,
-        description: target ? `Added to ${target.name}.` : 'Added to collection.',
+      setBatchOrganizeNotice({
+        collectionId: result.collectionId,
+        collectionName: result.collectionName,
+        captionIds: result.captionIds,
+        status: 'organized',
       })
       cancelBatchSelection()
     } catch (error) {
@@ -484,6 +520,47 @@ export default function SavedCaptionsPage() {
       })
     } finally {
       setIsBatchOrganizing(false)
+    }
+  }
+
+  const undoBatchOrganize = async () => {
+    if (!batchOrganizeNotice || batchOrganizeNotice.status !== 'organized') return
+
+    setIsUndoingBatchOrganize(true)
+    try {
+      const result = await removeCaptionsFromCollectionAction(
+        batchOrganizeNotice.collectionId,
+        batchOrganizeNotice.captionIds
+      )
+      const removedCaptionIds = new Set(result.captionIds)
+      setCollections((previous) =>
+        previous.map((collection) =>
+          collection.id === result.collectionId
+            ? {
+                ...collection,
+                captionIds: collection.captionIds.filter(
+                  (captionId) => !removedCaptionIds.has(captionId)
+                ),
+              }
+            : collection
+        )
+      )
+      setBatchOrganizeNotice((previous) =>
+        previous
+          ? {
+              ...previous,
+              collectionName: result.collectionName,
+              status: 'undone',
+            }
+          : null
+      )
+    } catch (error) {
+      toast({
+        title: 'Organization not undone',
+        description: error instanceof Error ? error.message : 'Please try again.',
+      })
+    } finally {
+      setIsUndoingBatchOrganize(false)
     }
   }
 
@@ -788,6 +865,77 @@ export default function SavedCaptionsPage() {
                 </div>
               )
             ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {batchOrganizeNotice ? (
+        <section
+          className="mx-auto flex w-full max-w-7xl flex-col gap-3 rounded-2xl border
+                     border-primary/25 bg-primary/5 p-4 shadow-sm sm:flex-row
+                     sm:items-center"
+          aria-live="polite"
+          aria-label="Batch organize result"
+        >
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-primary" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">
+              {batchOrganizeNotice.status === 'organized'
+                ? `${batchNoticeCaptionLabel} organized`
+                : 'Organization undone'}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {batchOrganizeNotice.status === 'organized'
+                ? `Added to ${batchOrganizeNotice.collectionName}. ` +
+                  'You can view the collection or undo this action.'
+                : `${batchNoticeCaptionLabel} returned to Unorganized.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {batchOrganizeNotice.status === 'organized' ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => selectCollection(batchOrganizeNotice.collectionId)}
+                  disabled={isUndoingBatchOrganize}
+                >
+                  <FolderOpen className="mr-2 h-4 w-4" />
+                  View collection
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={undoBatchOrganize}
+                  disabled={isUndoingBatchOrganize}
+                >
+                  <RotateCcw className="mr-2 h-4 w-4" />
+                  {isUndoingBatchOrganize ? 'Undoing...' : 'Undo'}
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => selectCollection(UNORGANIZED_FILTER_ID)}
+              >
+                <Inbox className="mr-2 h-4 w-4" />
+                View Unorganized
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              onClick={() => setBatchOrganizeNotice(null)}
+              disabled={isUndoingBatchOrganize}
+              aria-label="Dismiss batch organize result"
+            >
+              <X className="h-4 w-4" />
+            </Button>
           </div>
         </section>
       ) : null}

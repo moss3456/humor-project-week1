@@ -271,7 +271,7 @@ export async function addCaptionsToCollectionAction(
   const { supabase, user } = await authenticatedClient()
   const { data: collection, error: collectionError } = await supabase
     .from('caption_collections')
-    .select('id')
+    .select('id, name')
     .eq('id', collectionId)
     .eq('profile_id', user.id)
     .maybeSingle()
@@ -320,5 +320,57 @@ export async function addCaptionsToCollectionAction(
     throw friendlyCollectionError(error)
   }
 
-  return { collectionId, captionIds, addedCount: captionIds.length }
+  return {
+    collectionId,
+    collectionName: collection.name,
+    captionIds,
+    addedCount: captionIds.length,
+  }
+}
+
+export async function removeCaptionsFromCollectionAction(
+  collectionId: string,
+  requestedCaptionIds: string[]
+) {
+  requireUuid(collectionId, 'collection')
+  const { captionIds, error: validationError } =
+    validateCollectionBatchCaptionIds(requestedCaptionIds)
+
+  if (validationError) {
+    throw new Error(validationError)
+  }
+  captionIds.forEach((captionId) => requireUuid(captionId, 'caption'))
+
+  const { supabase, user } = await authenticatedClient()
+  const { data: collection, error: collectionError } = await supabase
+    .from('caption_collections')
+    .select('id, name')
+    .eq('id', collectionId)
+    .eq('profile_id', user.id)
+    .maybeSingle()
+
+  if (collectionError) {
+    throw friendlyCollectionError(collectionError)
+  }
+  if (!collection) {
+    throw new Error('Collection not found.')
+  }
+
+  const { error } = await supabase
+    .from('caption_collection_items')
+    .delete()
+    .eq('collection_id', collectionId)
+    .eq('profile_id', user.id)
+    .in('caption_id', captionIds)
+
+  if (error) {
+    throw friendlyCollectionError(error)
+  }
+
+  return {
+    collectionId,
+    collectionName: collection.name,
+    captionIds,
+    removedCount: captionIds.length,
+  }
 }
