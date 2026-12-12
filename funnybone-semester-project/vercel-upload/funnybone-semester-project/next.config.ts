@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  turbopack: {
+    // This app lives inside a larger repository that has another package-lock.json.
+    // Pin the filesystem root here so Next.js does not bundle from the outer repo.
+    root: process.cwd(),
+  },
   logging: {
     incomingRequests: {
       // OAuth callback query strings contain authorization codes.
