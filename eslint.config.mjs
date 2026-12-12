@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Independent applications stored beside this root app.
+    "funnybone-semester-project/**",
+    "week8-prompt-chain-tool/**",
   ]),
 ]);
 
